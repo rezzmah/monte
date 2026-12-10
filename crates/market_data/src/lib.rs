@@ -46,6 +46,7 @@ pub mod live_consume;
 pub mod live_publish;
 mod local_book;
 mod merged_book;
+pub mod base_blocks;
 pub mod monad_blocks;
 pub mod nats_auth;
 pub mod okx;

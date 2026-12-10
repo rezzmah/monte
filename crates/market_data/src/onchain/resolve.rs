@@ -152,8 +152,17 @@ pub(crate) fn chain_rpc(chain_id: u64, timeout_secs: u64) -> Result<EvmRpcClient
             chain.chain_id
         )
     })?;
+    // Point Base's RPCs at Conduit Tachyon (`http://<PSC_ENDPOINT_IP>:8545` and
+    // `ws://<PSC_ENDPOINT_IP>:8546`) to take blocks from its `receivedBlocks`
+    // stream: see `crate::base_blocks`.
     let ws = read_opt(chain.ws_rpc_env, chain.default_ws_rpc);
-    EvmRpcClient::new(http, ws, timeout_secs)
+    let rpc = EvmRpcClient::new(http, ws, timeout_secs)?;
+    Ok(match chain_id {
+        // Base finalizes only once L1 does, about 15 minutes behind; `safe`
+        // blocks are already derived from L1 data, so the archive follows them.
+        monte_venues::clmm::BASE_CHAIN_ID => rpc.with_finalized_tag("safe"),
+        _ => rpc,
+    })
 }
 
 /// Refuse an RPC that serves another chain than `chain_id`, so a recorder

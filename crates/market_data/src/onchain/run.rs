@@ -6,7 +6,8 @@ use super::proposed_logs::ProposedBlock;
 use super::source::{LogSource, RpcLogSource};
 use super::speculative::{Speculator, Tee};
 use super::{BlockRef, OnchainVenue};
-use crate::evm_rpc::{EvmRpcClient, RpcLog};
+use crate::base_blocks::BaseBlockTracker;
+use crate::evm_rpc::{EvmRpcClient, RpcLog, parse_hex_u64};
 use crate::live_consume::PROPOSED_CHANNEL;
 use crate::monad_blocks::{BlockEvent, MonadBlockTracker, MonadHead};
 use anyhow::{Context, Result, bail, ensure};
@@ -233,7 +234,7 @@ pub(crate) async fn run_with_source<V: OnchainVenue>(
                     finalized
                 }
             };
-            let mut tracker = MonadBlockTracker::new(rpc, label);
+            let mut tracker = ChainBlockTracker::for_rpc(rpc, label).await?;
             follow(
                 venue,
                 source,
@@ -262,7 +263,7 @@ async fn follow<V: OnchainVenue>(
     source: &impl LogSource,
     settings: &EngineSettings<'_>,
     start: u64,
-    tracker: &mut MonadBlockTracker,
+    tracker: &mut ChainBlockTracker,
     sink: &mut impl LiveSink,
     proposed: impl LiveSink,
 ) -> Result<()> {
@@ -342,9 +343,57 @@ async fn follow<V: OnchainVenue>(
 /// A proposed block's logs on their way: see [`LogSource::proposed_logs`].
 type ProposedLogs<'a> = dyn Future<Output = Result<Option<Vec<RpcLog>>>> + 'a;
 
+/// The block lifecycle of the chain the RPC serves: Monad's from
+/// `monadNewHeads`, or Base's from Conduit Tachyon's `receivedBlocks` and the
+/// `safe` head.
+enum ChainBlockTracker {
+    Monad(MonadBlockTracker),
+    Base(BaseBlockTracker),
+}
+
+impl ChainBlockTracker {
+    async fn for_rpc(rpc: EvmRpcClient, label: &'static str) -> Result<Self> {
+        let raw: String = rpc.rpc("eth_chainId", serde_json::json!([])).await?;
+        let chain_id =
+            parse_hex_u64(&raw).with_context(|| format!("invalid eth_chainId {raw}"))?;
+        Ok(match chain_id {
+            monte_venues::clmm::BASE_CHAIN_ID => Self::Base(BaseBlockTracker::new(rpc, label)),
+            _ => Self::Monad(MonadBlockTracker::new(rpc, label)),
+        })
+    }
+
+    fn finalized(&self) -> Option<&MonadHead> {
+        match self {
+            Self::Monad(tracker) => tracker.finalized(),
+            Self::Base(tracker) => tracker.finalized(),
+        }
+    }
+
+    async fn finalized_after(&mut self, after: u64) -> Result<u64> {
+        match self {
+            Self::Monad(tracker) => tracker.finalized_after(after).await,
+            Self::Base(tracker) => tracker.finalized_after(after).await,
+        }
+    }
+
+    async fn next_event(&mut self) -> Result<BlockEvent> {
+        match self {
+            Self::Monad(tracker) => tracker.next_event().await,
+            Self::Base(tracker) => tracker.next_event().await,
+        }
+    }
+
+    fn ready_events(&mut self) -> Result<Vec<BlockEvent>> {
+        match self {
+            Self::Monad(tracker) => tracker.ready_events(),
+            Self::Base(tracker) => tracker.ready_events(),
+        }
+    }
+}
+
 /// Cache the finalized head's header, which its announcement carries, so
 /// recording it does not fetch it again.
-fn remember_finalized_head(tracker: &MonadBlockTracker, source: &impl LogSource) {
+fn remember_finalized_head(tracker: &ChainBlockTracker, source: &impl LogSource) {
     if let Some(head) = tracker.finalized().and_then(announced_block) {
         source.remember_block(head);
     }
