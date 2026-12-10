@@ -15,10 +15,17 @@ use sha3::{Digest, Keccak256};
 /// deployments list gives it.
 pub const MONAD_FACTORY: &str = "0x204faca1764b154221e35c0d20abb3c525710498";
 
-/// Uniswap's v3 factory on chain `chain_id`. Only Monad's is known.
+/// Uniswap's v3 factory on Base mainnet (chain 8453), as Uniswap's own
+/// deployments list gives it.
+pub const BASE_FACTORY: &str = "0x33128a8fc17869897dce68ed026d694621f6fdfd";
+
+/// Uniswap's v3 factory on chain `chain_id`.
 pub fn factory(chain_id: u64) -> Result<&'static str, String> {
     crate::clmm::ensure_known_chain(definition::VENUE, chain_id)?;
-    Ok(MONAD_FACTORY)
+    Ok(match chain_id {
+        crate::clmm::BASE_CHAIN_ID => BASE_FACTORY,
+        _ => MONAD_FACTORY,
+    })
 }
 
 /// `slot0`: `sqrtPriceX96` (160 bits), `tick` (24, signed), then oracle and

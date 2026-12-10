@@ -16,10 +16,16 @@ use sha3::{Digest, Keccak256};
 /// The pool manager on Monad mainnet (chain 143).
 pub const MONAD_POOL_MANAGER: &str = "0x188d586ddcf52439676ca21a244753fa19f9ea8e";
 
-/// The pool manager on chain `chain_id`. Only Monad's is known.
+/// The pool manager on Base mainnet (chain 8453).
+pub const BASE_POOL_MANAGER: &str = "0x498581ff718922c3f8e6a244956af099b2652b2b";
+
+/// The pool manager on chain `chain_id`.
 pub fn pool_manager(chain_id: u64) -> Result<&'static str, String> {
     crate::clmm::ensure_known_chain(definition::VENUE, chain_id)?;
-    Ok(MONAD_POOL_MANAGER)
+    Ok(match chain_id {
+        crate::clmm::BASE_CHAIN_ID => BASE_POOL_MANAGER,
+        _ => MONAD_POOL_MANAGER,
+    })
 }
 
 pub use crate::clmm::MONAD_WRAPPED_NATIVE;

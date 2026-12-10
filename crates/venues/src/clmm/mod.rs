@@ -18,21 +18,35 @@ use crate::evm::market_definition::{NATIVE_SYMBOL, Token, symbol_part};
 
 /// Monad mainnet's chain ID.
 pub const MONAD_CHAIN_ID: u64 = 143;
+/// Base mainnet's chain ID.
+pub const BASE_CHAIN_ID: u64 = 8453;
 
 /// The chain's wrapped native token, WMON, named for the native token, as
 /// Crystal names it: a WMON pool and a native MON pool trade the same thing.
 pub const MONAD_WRAPPED_NATIVE: &str = "0x3bd359c1119da7da1d913d1c4d2b7c461115433a";
+/// Base's wrapped native token, WETH (the OP Stack predeploy).
+pub const BASE_WRAPPED_NATIVE: &str = "0x4200000000000000000000000000000000000006";
 
-/// Refuse a chain whose tokens this rule cannot name. Naming knows Monad's
-/// native token (`MON`, the zero address and WMON) and nothing else's, so a
-/// pool on another chain would name its native token wrongly.
+/// The chain's native token: its symbol and its wrapped token's address.
+fn native(chain_id: u64) -> Option<(&'static str, &'static str)> {
+    match chain_id {
+        MONAD_CHAIN_ID => Some((NATIVE_SYMBOL, MONAD_WRAPPED_NATIVE)),
+        BASE_CHAIN_ID => Some(("ETH", BASE_WRAPPED_NATIVE)),
+        _ => None,
+    }
+}
+
+/// Refuse a chain whose tokens this rule cannot name. Naming knows the native
+/// token of Monad (`MON`, the zero address and WMON) and Base (`ETH`, the zero
+/// address and WETH) and nothing else's, so a pool on another chain would name
+/// its native token wrongly.
 pub fn ensure_known_chain(venue: &str, chain_id: u64) -> Result<(), String> {
-    if chain_id == MONAD_CHAIN_ID {
+    if native(chain_id).is_some() {
         return Ok(());
     }
     Err(format!(
-        "{venue} on chain {chain_id} is not supported: only Monad ({MONAD_CHAIN_ID}) has its \
-         native token and deployments known"
+        "{venue} on chain {chain_id} is not supported: only Monad ({MONAD_CHAIN_ID}) and Base \
+         ({BASE_CHAIN_ID}) have their native token and deployments known"
     ))
 }
 
@@ -50,12 +64,17 @@ pub struct PairName {
     pub instrument: String,
 }
 
-/// The name a token goes by.
-fn display(token: &Token) -> String {
-    if token.address.eq_ignore_ascii_case(MONAD_WRAPPED_NATIVE) {
-        NATIVE_SYMBOL.to_owned()
-    } else {
-        token.symbol.clone()
+/// The name a token goes by on chain `chain_id`: the chain's native symbol
+/// for the native token and its wrapped token, else the token's own symbol.
+fn display(chain_id: u64, token: &Token) -> String {
+    match native(chain_id) {
+        Some((symbol, wrapped))
+            if token.address.eq_ignore_ascii_case(wrapped)
+                || token.address == Token::native().address =>
+        {
+            symbol.to_owned()
+        }
+        _ => token.symbol.clone(),
     }
 }
 
@@ -70,8 +89,8 @@ pub fn pair_name(
     fee: u32,
 ) -> Result<PairName, String> {
     ensure_known_chain(venue, chain_id)?;
-    let base = display(currency0);
-    let quote = display(currency1);
+    let base = display(chain_id, currency0);
+    let quote = display(chain_id, currency1);
     let base_part = symbol_part(venue, &base)?;
     let quote_part = symbol_part(venue, &quote)?;
     if QUOTE_CURRENCIES.contains(&base_part.as_str())

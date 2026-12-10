@@ -14,6 +14,11 @@ pub struct EvmRpcClient {
     http: Client,
     http_url: String,
     ws_url: Option<String>,
+    /// The block tag [`Self::finalized_head`] reads: `finalized` by default.
+    /// A rollup sets `safe`, whose blocks are derived from L1 data and so are
+    /// what an archive writer can treat as settled without waiting for the
+    /// L1 to finalize them.
+    finalized_tag: &'static str,
 }
 
 /// Attempts for one RPC call, counting the first.
@@ -52,7 +57,15 @@ impl EvmRpcClient {
             http,
             http_url,
             ws_url,
+            finalized_tag: "finalized",
         })
+    }
+
+    /// Read [`Self::finalized_head`] from block tag `tag` instead of
+    /// `finalized`.
+    pub fn with_finalized_tag(mut self, tag: &'static str) -> Self {
+        self.finalized_tag = tag;
+        self
     }
 
     pub async fn rpc<T: for<'de> Deserialize<'de>>(
@@ -278,10 +291,11 @@ impl EvmRpcClient {
         self.ws_url.is_some()
     }
 
-    /// Number and hash of the chain's latest finalized block.
+    /// Number and hash of the chain's latest finalized block (see
+    /// [`Self::with_finalized_tag`]).
     pub async fn finalized_head(&self) -> Result<(u64, String)> {
         let block: RpcHead = self
-            .rpc("eth_getBlockByNumber", json!(["finalized", false]))
+            .rpc("eth_getBlockByNumber", json!([self.finalized_tag, false]))
             .await?;
         Ok((parse_hex_u64(&block.number)?, block.hash))
     }

@@ -38,10 +38,14 @@ use monte_engine::MarketDataUpdate;
 use anyhow::Result;
 use std::collections::BTreeMap;
 
-/// Heights of proposals kept waiting to apply. Proposals arrive about 2.5 a
-/// second and are applied or dropped within one or two, so this only bounds
-/// a backlog while finalized blocks stop arriving.
-const PENDING_HEIGHTS: usize = 64;
+/// Heights of proposals kept waiting to apply. On Monad proposals arrive
+/// about 2.5 a second and are applied or dropped within one or two. On Base
+/// (5 blocks a second) the finalized path follows the `safe` head, 30 s or
+/// more behind, so the proposed channel's first block waits that long for its
+/// parent to finalize: this must outlast the safe head's lag, or that block
+/// is dropped before it can extend the book. 4,096 is over 13 minutes of
+/// Base blocks.
+const PENDING_HEIGHTS: usize = 4_096;
 
 /// One packet the finalized path published for a block, kept for the
 /// proposed channel to check its own against, or to forward if it never

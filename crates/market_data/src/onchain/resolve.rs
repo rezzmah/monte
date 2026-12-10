@@ -134,10 +134,20 @@ pub(crate) fn chain_rpc(chain_id: u64, timeout_secs: u64) -> Result<EvmRpcClient
             "https://rpc.monad.xyz",
             "wss://rpc.monad.xyz",
         ),
+        // Point these at Conduit Tachyon (`http://<PSC_ENDPOINT_IP>:8545` and
+        // `ws://<PSC_ENDPOINT_IP>:8546`) to take blocks from its
+        // `receivedBlocks` stream: see `crate::base_blocks`.
+        monte_venues::clmm::BASE_CHAIN_ID => (
+            "BASE_RPC_URL",
+            "BASE_RPC_WEBSOCKET_URL",
+            "https://mainnet.base.org",
+            "wss://mainnet.base.org",
+        ),
         other => anyhow::bail!(
-            "no RPC is configured for chain {other}: only Monad ({}), read from RPC_URL, is \
-             supported",
-            monte_venues::clmm::MONAD_CHAIN_ID
+            "no RPC is configured for chain {other}: only Monad ({}), read from RPC_URL, and \
+             Base ({}), read from BASE_RPC_URL, are supported",
+            monte_venues::clmm::MONAD_CHAIN_ID,
+            monte_venues::clmm::BASE_CHAIN_ID
         ),
     };
     let read = |name: &str, default: &str| {
@@ -146,11 +156,17 @@ pub(crate) fn chain_rpc(chain_id: u64, timeout_secs: u64) -> Result<EvmRpcClient
             .filter(|value| !value.trim().is_empty())
             .unwrap_or_else(|| default.to_owned())
     };
-    EvmRpcClient::new(
+    let rpc = EvmRpcClient::new(
         read(http, default_http),
         Some(read(ws, default_ws)),
         timeout_secs,
-    )
+    )?;
+    Ok(match chain_id {
+        // Base finalizes only once L1 does, about 15 minutes behind; `safe`
+        // blocks are already derived from L1 data, so the archive follows them.
+        monte_venues::clmm::BASE_CHAIN_ID => rpc.with_finalized_tag("safe"),
+        _ => rpc,
+    })
 }
 
 /// Refuse an RPC that serves another chain than `chain_id`, so a recorder
