@@ -107,7 +107,7 @@ fn parse_head(text: &str, subscription: &str, feed: Feed) -> Result<Option<Monad
 
 /// The object holding a payload's block fields: some Engine API payload
 /// versions nest them one level deeper (`payloadInner`, `executionPayload`).
-fn payload_fields(payload: &JsonValue) -> Option<&JsonValue> {
+pub(crate) fn payload_fields(payload: &JsonValue) -> Option<&JsonValue> {
     if payload.get("blockNumber").is_some() {
         return Some(payload);
     }
@@ -302,6 +302,13 @@ impl BaseBlockTracker {
 
     async fn poll_safe(&mut self) -> Result<()> {
         self.next_poll = Instant::now() + SAFE_POLL_INTERVAL;
+        // Blocks may be queued unread while the caller was busy, for example
+        // recording a catch-up; read them before calling the feed silent.
+        while let Source::Subscribed { socket, .. } = &mut self.source
+            && let Some(message) = socket.next().now_or_never()
+        {
+            self.apply_message(message)?;
+        }
         if self.feed == Feed::ReceivedBlocks
             && matches!(self.source, Source::Subscribed { .. })
             && self.last_block.elapsed() > RECEIVED_BLOCKS_SILENCE

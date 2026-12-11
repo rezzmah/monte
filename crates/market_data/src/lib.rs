@@ -48,6 +48,7 @@ mod local_book;
 mod merged_book;
 pub mod base_blocks;
 pub mod monad_blocks;
+pub(crate) mod tachyon_state;
 pub mod nats_auth;
 pub mod okx;
 mod okx_book_merger;

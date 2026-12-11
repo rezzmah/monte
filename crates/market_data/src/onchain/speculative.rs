@@ -243,6 +243,27 @@ impl<V: OnchainVenue, S: LiveSink> Speculator<V, S> {
             .cloned()
     }
 
+    /// Heights the book should catch up on in bulk, from the next one it
+    /// needs to the newest proposal waiting: when that height has no
+    /// proposal although later ones have arrived (blocks made before the
+    /// tracker subscribed, or one given up on), or when the book is `lag` or
+    /// more blocks behind the newest proposal. The caller may then read their
+    /// headers and logs in ranges instead of one block at a time, so the
+    /// channel does not wait for the finalized path, which on Base is 30 s or
+    /// more behind.
+    pub(crate) fn catch_up(&self, lag: u64) -> Option<std::ops::RangeInclusive<u64>> {
+        let book = self.book.as_ref()?;
+        let next = book.chain.last().map_or(book.base.number, |tip| tip.number) + 1;
+        let newest = self
+            .pending
+            .range(next..)
+            .rev()
+            .find(|(_, competing)| !competing.is_empty())
+            .map(|(&number, _)| number)?;
+        let missing = self.pending.get(&next).is_none_or(Vec::is_empty);
+        (newest > next && (missing || newest - next >= lag)).then_some(next..=newest)
+    }
+
     /// Its receipts never arrived in time: the finalized path supplies it.
     pub(crate) fn give_up(&mut self, block: &ProposedBlock) {
         if let Some(competing) = self.pending.get_mut(&block.number) {
