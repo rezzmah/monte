@@ -7,12 +7,13 @@ use super::source::{LogSource, RpcLogSource};
 use super::speculative::{Speculator, Tee};
 use super::{BlockRef, OnchainVenue};
 use crate::base_blocks::BaseBlockTracker;
-use crate::evm_rpc::{EvmRpcClient, RpcLog, parse_hex_u64};
+use crate::evm_rpc::{EvmRpcClient, RpcLog, parse_hex_u64, to_hex_quantity};
 use crate::live_consume::PROPOSED_CHANNEL;
 use crate::monad_blocks::{BlockEvent, MonadBlockTracker, MonadHead};
+use crate::tachyon_state::TachyonLogs;
 use anyhow::{Context, Result, bail, ensure};
 use apache_avro::Codec;
-use std::{env, future::Future, path::PathBuf, pin::Pin};
+use std::{cell::RefCell, collections::HashMap, env, future::Future, path::PathBuf, pin::Pin};
 
 const SECOND_NS: i64 = 1_000_000_000;
 const SNAPSHOT_SECONDS: i64 = 60;
@@ -230,7 +231,11 @@ pub(crate) async fn run_with_source<V: OnchainVenue>(
                     finalized
                 }
             };
-            let mut tracker = ChainBlockTracker::for_rpc(rpc, label).await?;
+            let mut tracker = ChainBlockTracker::for_rpc(rpc.clone(), label).await?;
+            let base = match tracker {
+                ChainBlockTracker::Base(_) => Some(BaseFastPath::start(rpc, label)),
+                ChainBlockTracker::Monad(_) => None,
+            };
             follow(
                 venue,
                 source,
@@ -239,6 +244,7 @@ pub(crate) async fn run_with_source<V: OnchainVenue>(
                 &mut tracker,
                 &mut sink,
                 proposed,
+                base,
             )
             .await
         }
@@ -254,6 +260,10 @@ pub(crate) async fn run_with_source<V: OnchainVenue>(
 /// A proposal's receipts are fetched while the loop goes on waiting for heads,
 /// so a slow fetch never holds up a finalized block. Recording a finalized
 /// block holds up a fetch that finishes meanwhile, by about one round trip.
+///
+/// On Base, `base` takes proposed logs from Conduit Tachyon's push streams
+/// when it can, and fills gaps in the proposals from block headers.
+#[allow(clippy::too_many_arguments)]
 async fn follow<V: OnchainVenue>(
     venue: V,
     source: &impl LogSource,
@@ -262,6 +272,7 @@ async fn follow<V: OnchainVenue>(
     tracker: &mut ChainBlockTracker,
     sink: &mut impl LiveSink,
     proposed: impl LiveSink,
+    base: Option<BaseFastPath>,
 ) -> Result<()> {
     let label = venue.exchange();
     let mut engine = Engine::open(venue, source, settings, start).await?;
@@ -277,8 +288,47 @@ async fn follow<V: OnchainVenue>(
     engine.start_live(sink);
     let mut speculator = Speculator::new(proposed, settings.snapshot_ns);
     speculator.start(&engine);
+    // Logs of gap blocks, read in one range, by block hash.
+    let prefetched: RefCell<HashMap<String, Vec<RpcLog>>> = RefCell::default();
+    let mut prefetched_until = 0;
     let mut fetch: Option<(u64, ProposedBlock, Pin<Box<ProposedLogs<'_>>>)> = None;
+    let tachyon = base.as_ref().map(|base| &base.tachyon);
+    let mut stats = FastPathStats::default();
     loop {
+        if fetch.is_none()
+            && let Some(base) = &base
+            && let Some(behind) = speculator.catch_up(CATCH_UP_LAG)
+            && let Some(behind) = base.bulk_range(behind)
+            && *behind.start() > prefetched_until
+        {
+            let blocks = base.headers(behind).await;
+            if let (Some(first), Some(last)) = (blocks.first(), blocks.last()) {
+                let filters = engine.venue().log_filters();
+                match source.logs(&filters, first.number, last.number).await {
+                    Ok(logs) => {
+                        let mut prefetched = prefetched.borrow_mut();
+                        prefetched.clear();
+                        for block in &blocks {
+                            prefetched.insert(block.hash.to_ascii_lowercase(), Vec::new());
+                        }
+                        for log in logs {
+                            let hash = log.block_hash.clone().unwrap_or_default();
+                            if let Some(logs) = prefetched.get_mut(&hash.to_ascii_lowercase()) {
+                                logs.push(log);
+                            }
+                        }
+                        prefetched_until = last.number;
+                    }
+                    Err(error) => eprintln!(
+                        "{label}: logs for proposed blocks {}..={} failed: {error:#}",
+                        first.number, last.number
+                    ),
+                }
+            }
+            for block in blocks {
+                speculator.on_proposed(block);
+            }
+        }
         // A fetch the book has moved past, or one from before a resync, would
         // only be dropped when it lands; let the right one start now.
         if let Some((generation, block, _)) = &fetch
@@ -292,7 +342,36 @@ async fn follow<V: OnchainVenue>(
             let filters = engine.venue().log_filters();
             let generation = speculator.generation();
             let request = block.clone();
-            let logs = Box::pin(async move { source.proposed_logs(&filters, &request).await });
+            let prefetched = &prefetched;
+            let logs = Box::pin(async move {
+                let early = prefetched
+                    .borrow_mut()
+                    .remove(&request.hash.to_ascii_lowercase());
+                if let Some(logs) = early {
+                    return Ok(Some(Fetched {
+                        logs: super::proposed_logs::select(logs, &filters),
+                        next_block_cutoff_ns: None,
+                        pushed: false,
+                    }));
+                }
+                if let Some(tachyon) = tachyon
+                    && let Some(block) = tachyon.logs(&filters, &request).await
+                {
+                    return Ok(Some(Fetched {
+                        logs: block.logs,
+                        next_block_cutoff_ns: block.next_block_cutoff_ns,
+                        pushed: true,
+                    }));
+                }
+                Ok(source
+                    .proposed_logs(&filters, &request)
+                    .await?
+                    .map(|logs| Fetched {
+                        logs,
+                        next_block_cutoff_ns: None,
+                        pushed: false,
+                    }))
+            });
             fetch = Some((generation, block, logs));
         }
         tokio::select! {
@@ -321,7 +400,13 @@ async fn follow<V: OnchainVenue>(
             logs = async { fetch.as_mut().expect("guarded").2.as_mut().await }, if fetch.is_some() => {
                 let (generation, block, _) = fetch.take().expect("guarded");
                 match logs {
-                    Ok(Some(logs)) => speculator.apply_proposed(&mut engine, generation, block, logs),
+                    Ok(Some(fetched)) => {
+                        let number = block.number;
+                        speculator.apply_proposed(&mut engine, generation, block, fetched.logs);
+                        if base.is_some() {
+                            stats.record(label, number, fetched.pushed, fetched.next_block_cutoff_ns);
+                        }
+                    }
                     Ok(None) => speculator.give_up(&block),
                     Err(error) => {
                         eprintln!(
@@ -337,7 +422,144 @@ async fn follow<V: OnchainVenue>(
 }
 
 /// A proposed block's logs on their way: see [`LogSource::proposed_logs`].
-type ProposedLogs<'a> = dyn Future<Output = Result<Option<Vec<RpcLog>>>> + 'a;
+type ProposedLogs<'a> = dyn Future<Output = Result<Option<Fetched>>> + 'a;
+
+/// A proposed block's logs, and where they came from.
+struct Fetched {
+    logs: Vec<RpcLog>,
+    /// Tachyon's next-block cutoff for this block, when its logs came from
+    /// Tachyon.
+    next_block_cutoff_ns: Option<i64>,
+    /// From Tachyon's `stateUpdates`, rather than fetched receipts.
+    pushed: bool,
+}
+
+/// What the proposed channel uses on Base beyond the Monad path: Tachyon's
+/// push streams, and block headers to fill gaps in the proposals.
+struct BaseFastPath {
+    rpc: EvmRpcClient,
+    tachyon: TachyonLogs,
+}
+
+/// Headers and logs read in one batch when the proposed channel catches up.
+const GAP_BATCH: u64 = 100;
+/// How far behind the newest proposal the proposed channel may fall before
+/// it catches up in bulk rather than block by block.
+const CATCH_UP_LAG: u64 = 5;
+
+impl BaseFastPath {
+    fn start(rpc: EvmRpcClient, label: &'static str) -> Self {
+        Self {
+            tachyon: TachyonLogs::start(rpc.clone(), label),
+            rpc,
+        }
+    }
+
+    /// The part of `range` to read in bulk: not the newest two blocks, which
+    /// a node behind a load balancer may not have yet (see
+    /// [`super::proposed_logs`]), nor blocks Tachyon can still answer for.
+    fn bulk_range(
+        &self,
+        range: std::ops::RangeInclusive<u64>,
+    ) -> Option<std::ops::RangeInclusive<u64>> {
+        let mut end = range.end().saturating_sub(2);
+        if let Some(first) = self.tachyon.answers_from() {
+            end = end.min(first.saturating_sub(1));
+        }
+        (end >= *range.start()).then(|| *range.start()..=end)
+    }
+
+    /// Headers of the first [`GAP_BATCH`] blocks in `range`, as proposals.
+    /// Empty when they cannot be read.
+    async fn headers(&self, range: std::ops::RangeInclusive<u64>) -> Vec<ProposedBlock> {
+        let from = *range.start();
+        let until = (*range.end() + 1).min(from + GAP_BATCH);
+        let params: Vec<_> = (from..until)
+            .map(|number| serde_json::json!([to_hex_quantity(number), false]))
+            .collect();
+        let headers = match self
+            .rpc
+            .rpc_batch::<serde_json::Value>("eth_getBlockByNumber", &params)
+            .await
+        {
+            Ok(headers) => headers,
+            Err(error) => {
+                eprintln!("filling proposed blocks {from}..{until} failed: {error:#}");
+                return Vec::new();
+            }
+        };
+        headers
+            .into_iter()
+            .flatten()
+            .filter_map(|header| {
+                let field = |name: &str| header[name].as_str().map(str::to_owned);
+                Some(ProposedBlock {
+                    number: parse_hex_u64(&field("number")?).ok()?,
+                    hash: field("hash")?,
+                    parent_hash: field("parentHash")?,
+                    timestamp_ns: i64::try_from(parse_hex_u64(&field("timestamp")?).ok()?)
+                        .ok()?
+                        .checked_mul(SECOND_NS)?,
+                    logs_bloom: field("logsBloom"),
+                })
+            })
+            .collect()
+    }
+}
+
+/// How often [`FastPathStats`] reports.
+const STATS_INTERVAL_NS: i64 = 30 * SECOND_NS;
+
+/// Where the proposed channel's blocks came from, and how much time each
+/// left before Tachyon's next-block cutoff once it was published.
+#[derive(Default)]
+struct FastPathStats {
+    since_ns: i64,
+    pushed: u64,
+    fetched: u64,
+    /// Milliseconds from publishing a block to its next-block cutoff.
+    margins_ms: Vec<f64>,
+}
+
+impl FastPathStats {
+    fn record(&mut self, label: &str, block: u64, pushed: bool, cutoff_ns: Option<i64>) {
+        let now = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(i64::MAX);
+        if self.since_ns == 0 {
+            self.since_ns = now;
+        }
+        match pushed {
+            true => self.pushed += 1,
+            false => self.fetched += 1,
+        }
+        if let Some(cutoff) = cutoff_ns {
+            self.margins_ms.push((cutoff - now) as f64 / 1e6);
+        }
+        if now - self.since_ns < STATS_INTERVAL_NS {
+            return;
+        }
+        let mut margins = std::mem::take(&mut self.margins_ms);
+        margins.sort_by(f64::total_cmp);
+        let at = |q: f64| {
+            margins
+                .get(((margins.len() as f64 - 1.0) * q).round() as usize)
+                .map_or("n/a".to_owned(), |ms| format!("{ms:.1} ms"))
+        };
+        eprintln!(
+            "{label}: proposed channel through block {block}: {} blocks from Tachyon \
+             stateUpdates, {} from receipts; time left before the next-block cutoff when \
+             published: p10 {}, p50 {}, p90 {}",
+            self.pushed,
+            self.fetched,
+            at(0.1),
+            at(0.5),
+            at(0.9),
+        );
+        *self = Self {
+            since_ns: now,
+            ..Self::default()
+        };
+    }
+}
 
 /// The block lifecycle of the chain the RPC serves: Monad's from
 /// `monadNewHeads`, or Base's from Conduit Tachyon's `receivedBlocks` and the

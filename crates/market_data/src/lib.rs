@@ -41,6 +41,7 @@ pub mod live_publish;
 mod local_book;
 pub mod base_blocks;
 pub mod monad_blocks;
+pub(crate) mod tachyon_state;
 pub mod nats_auth;
 pub mod okx;
 mod onchain;
