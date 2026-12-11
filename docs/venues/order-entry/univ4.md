@@ -1,9 +1,11 @@
 # Uniswap v4 (UNIV4) Order Entry
 
-- **Uniswap v4 is an on-chain CLMM on Monad.** Orders go through a thin,
-  owner-only executor contract (`contracts/MonteClmmExecutor.sol`) calling
-  Monad's `PoolManager` (`0x188d586ddcf52439676ca21a244753fa19f9ea8e`) via
-  `unlock` / `unlockCallback`.
+- **Uniswap v4 is an on-chain CLMM on Monad and Base.** Orders go through a
+  thin, owner-only executor contract (`contracts/MonteClmmExecutor.sol`)
+  calling the chain's `PoolManager` (Monad
+  `0x188d586ddcf52439676ca21a244753fa19f9ea8e`, Base
+  `0x498581ff718922c3f8e6a244956af099b2652b2b`) via `unlock` /
+  `unlockCallback`. The chain comes from `RPC_URL`.
 - **Pre-funded executor custody**: trading inventory (including native `MON`
   when `currency0 == address(0)`) is held inside `MonteClmmExecutor`, isolating
   trading `MON` from the strategy EOA's gas `MON` so gas payments never drift

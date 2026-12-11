@@ -1,4 +1,4 @@
-//! Uniswap v3 live order entry on Monad via `MonteClmmExecutor`.
+//! Uniswap v3 live order entry on Monad or Base via `MonteClmmExecutor`.
 
 use crate::clmm::abi::ClmmTarget;
 use crate::clmm::live::{
@@ -7,8 +7,8 @@ use crate::clmm::live::{
 use crate::clmm::venue::{ClmmExecutionVenue, ClmmPoolParams};
 use crate::evm::hex::parse_contract_address;
 use crate::evm::rpc::JsonRpc;
-use crate::evm::transport::{MONAD_CHAIN_ID, RPC_TIMEOUT, RpcTransport};
-use crate::univ3::{MONAD_FACTORY, definition};
+use crate::evm::transport::{RPC_TIMEOUT, RpcTransport};
+use crate::univ3::{definition, factory};
 use monte_core::InstrumentId;
 use monte_execution::ExecutionError;
 
@@ -17,7 +17,7 @@ pub type Univ3LiveSettings = ClmmLiveSettings;
 pub type Univ3LiveVenue = ClmmLiveVenue;
 
 /// Read a Uniswap v3 pool's on-chain parameters via `definition::fetch_definition`
-/// and build [`ClmmPoolParams`].
+/// and build [`ClmmPoolParams`], on whichever chain `rpc_url` serves.
 pub fn fetch_params(
     rpc_url: &str,
     pool_address: &str,
@@ -29,6 +29,8 @@ pub fn fetch_params(
     let executor =
         parse_contract_address(executor_address).map_err(|e| ExecutionError::new(e.to_string()))?;
     let rpc = JsonRpc::new(rpc_url, Some(RPC_TIMEOUT))?;
+    let chain_id = rpc.hex_u64("eth_chainId", serde_json::json!([]))?;
+    let factory = factory(chain_id).map_err(ExecutionError::new)?;
     let rt = tokio::runtime::Builder::new_current_thread()
         .build()
         .map_err(|e| ExecutionError::new(format!("tokio runtime: {e}")))?;
@@ -39,8 +41,8 @@ pub fn fetch_params(
     let def = rt
         .block_on(definition::fetch_definition(
             &call,
-            MONAD_CHAIN_ID,
-            MONAD_FACTORY,
+            chain_id,
+            factory,
             pool_address,
         ))
         .map_err(ExecutionError::new)?;
@@ -51,6 +53,7 @@ pub fn fetch_params(
         )));
     }
     let params = ClmmPoolParams {
+        chain_id,
         instrument,
         target: ClmmTarget::V3 { pool },
         executor,

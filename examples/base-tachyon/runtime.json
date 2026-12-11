@@ -1,0 +1,14 @@
+{
+  "strategy_id": "Strategy:base_tachyon_ethusdc",
+  "onchain_blocks": "proposed",
+  "venue": {
+    "type": "Univ3",
+    "instrument": "UNIV3.8453.ETHUSDC_500",
+    "tick_size": 0.01,
+    "pool_address": "0xd0b53D9277642d899DF5C87A3966A349A798F224",
+    "executor_address": "0x0000000000000000000000000000000000000000",
+    "target_base_quantity": 0.0,
+    "max_order_quantity": 0.05,
+    "max_order_quote_notional": 250
+  }
+}

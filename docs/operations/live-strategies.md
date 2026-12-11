@@ -192,7 +192,7 @@ are uniform across venues:
 | `BINANCE_API_KEY`, `BINANCE_API_SECRET` | Binance | Yes, or `api_*_env` | |
 | `BYBIT_API_KEY`, `BYBIT_API_SECRET` | Bybit | Yes, or `api_*_env` | |
 | `PERPL_API_KEY`, `PERPL_API_SECRET` | Perpl (`forwarded`) | Yes, or `api_*_env` | |
-| `RPC_URL` | Kuru2, Crystal, Perpl, Univ3, Univ4 | Yes (`https://` required) | |
+| `RPC_URL` | Kuru2, Crystal, Perpl, Univ3, Univ4 | Yes (`https://` required, or `http://` to a private address such as a Conduit Tachyon endpoint) | |
 | `RECONCILE_RPC_URL` | Kuru2 | Yes (`https://`, independent host from `RPC_URL`) | |
 | `MAX_FEE_PER_GAS_WEI` | Kuru2, Crystal, Perpl, Univ3, Univ4 | No | `eth_gasPrice`, capped at 500 gwei |
 | `MAX_PRIORITY_FEE_PER_GAS_WEI` | Kuru2, Crystal, Perpl, Univ3, Univ4 | No | 2 gwei (capped at `max_fee_per_gas`) |

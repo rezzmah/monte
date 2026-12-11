@@ -1,4 +1,4 @@
-//! Uniswap v4 live order entry on Monad via `MonteClmmExecutor`.
+//! Uniswap v4 live order entry on Monad or Base via `MonteClmmExecutor`.
 
 use crate::clmm::abi::ClmmTarget;
 use crate::clmm::live::{
@@ -7,8 +7,8 @@ use crate::clmm::live::{
 use crate::clmm::venue::{ClmmExecutionVenue, ClmmPoolParams};
 use crate::evm::hex::parse_contract_address;
 use crate::evm::rpc::JsonRpc;
-use crate::evm::transport::{MONAD_CHAIN_ID, RPC_TIMEOUT, RpcTransport};
-use crate::univ4::{MONAD_POOL_MANAGER, PoolKey, definition};
+use crate::evm::transport::{RPC_TIMEOUT, RpcTransport};
+use crate::univ4::{PoolKey, definition, pool_manager};
 use monte_core::InstrumentId;
 use monte_execution::ExecutionError;
 
@@ -17,20 +17,26 @@ pub type Univ4LiveSettings = ClmmLiveSettings;
 pub type Univ4LiveVenue = ClmmLiveVenue;
 
 /// Read a Uniswap v4 pool's on-chain parameters via `definition::fetch_definition`
-/// and build [`ClmmPoolParams`].
+/// and build [`ClmmPoolParams`], on whichever chain `rpc_url` serves.
+/// `pool_manager_address` defaults to Uniswap's pool manager on that chain.
 pub fn fetch_params(
     rpc_url: &str,
-    pool_manager_address: &str,
+    pool_manager_address: Option<&str>,
     key: PoolKey,
     executor_address: &str,
     instrument: InstrumentId,
     range_tick_spacings: u32,
 ) -> Result<ClmmPoolParams, ExecutionError> {
+    let rpc = JsonRpc::new(rpc_url, Some(RPC_TIMEOUT))?;
+    let chain_id = rpc.hex_u64("eth_chainId", serde_json::json!([]))?;
+    let pool_manager_address = match pool_manager_address {
+        Some(address) => address,
+        None => pool_manager(chain_id).map_err(ExecutionError::new)?,
+    };
     let pool_manager = parse_contract_address(pool_manager_address)
         .map_err(|e| ExecutionError::new(e.to_string()))?;
     let executor =
         parse_contract_address(executor_address).map_err(|e| ExecutionError::new(e.to_string()))?;
-    let rpc = JsonRpc::new(rpc_url, Some(RPC_TIMEOUT))?;
     let rt = tokio::runtime::Builder::new_current_thread()
         .build()
         .map_err(|e| ExecutionError::new(format!("tokio runtime: {e}")))?;
@@ -41,7 +47,7 @@ pub fn fetch_params(
     let def = rt
         .block_on(definition::fetch_definition(
             &call,
-            MONAD_CHAIN_ID,
+            chain_id,
             pool_manager_address,
             &key,
         ))
@@ -54,6 +60,7 @@ pub fn fetch_params(
         )));
     }
     let params = ClmmPoolParams {
+        chain_id,
         instrument,
         target: ClmmTarget::V4 { pool_manager, key },
         executor,
@@ -65,10 +72,6 @@ pub fn fetch_params(
     };
     params.validate()?;
     Ok(params)
-}
-
-pub fn default_pool_manager() -> &'static str {
-    MONAD_POOL_MANAGER
 }
 
 pub fn connect_univ4(

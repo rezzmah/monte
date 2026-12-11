@@ -1,6 +1,6 @@
 # Uniswap v3 (UNIV3) Order Entry
 
-- **Uniswap v3 is an on-chain CLMM on Monad.** Orders go through a thin,
+- **Uniswap v3 is an on-chain CLMM on Monad and Base.** Orders go through a thin,
   owner-only executor contract (`contracts/MonteClmmExecutor.sol`) holding
   pre-funded trading inventory, while the strategy EOA holds only gas `MON`.
 - **Two order kinds**:

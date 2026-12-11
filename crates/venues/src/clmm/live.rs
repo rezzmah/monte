@@ -1,5 +1,5 @@
 //! Shared RPC connection, startup resting-order sweep, and worker spawning
-//! for Uniswap v3 and v4 live order entry on Monad.
+//! for Uniswap v3 and v4 live order entry on Monad and Base.
 
 use super::abi::{
     ClmmTarget, decode_active_order_ids, encode_active_order_ids, encode_cancel_all,
@@ -9,7 +9,7 @@ use crate::evm::fees::FeeCaps;
 use crate::evm::hex::address_hex;
 use crate::evm::live::{LiveSettings, spawn_live_venue};
 use crate::evm::transport::{
-    ChainTransport, LogTopics, MONAD_CHAIN_ID, RpcTransport, RpcTransportConfig,
+    ChainTransport, LogTopics, RpcTransport, RpcTransportConfig,
 };
 use crate::resting_at_startup::{
     RestingAtStartup, RestingOrders, cancel_resting, cancel_resting_at_startup,
@@ -71,7 +71,7 @@ impl RestingAtStartup for ClmmStartupSweep<'_> {
     }
 }
 
-/// Connect to Monad RPC, cancel any pre-existing resting LP positions on
+/// Connect to the pool's chain's RPC, cancel any pre-existing resting LP positions on
 /// `params.target` through `MonteClmmExecutor`, and return the ready venue.
 pub fn connect_clmm_venue(
     venue_name: &'static str,
@@ -83,7 +83,7 @@ pub fn connect_clmm_venue(
     let pool_log_addr = address_hex(&params.target.pool_log_address());
     let mut transport = RpcTransport::connect(
         venue_name,
-        MONAD_CHAIN_ID,
+        params.chain_id,
         RpcTransportConfig {
             rpc_url: config.rpc_url,
             private_key_hex: config.private_key_hex,

@@ -49,6 +49,7 @@ impl ChainTransport for FakeTransport {
 
 fn v3_params() -> ClmmPoolParams {
     ClmmPoolParams {
+        chain_id: crate::clmm::MONAD_CHAIN_ID,
         instrument: InstrumentId::from("UNIV3.143.MONUSDC_3000"),
         target: ClmmTarget::V3 { pool: POOL },
         executor: EXECUTOR,
@@ -62,6 +63,7 @@ fn v3_params() -> ClmmPoolParams {
 
 fn v4_params() -> ClmmPoolParams {
     ClmmPoolParams {
+        chain_id: crate::clmm::MONAD_CHAIN_ID,
         instrument: InstrumentId::from("UNIV4.143.MONUSDC_500"),
         target: ClmmTarget::V4 {
             pool_manager: POOL_MANAGER,

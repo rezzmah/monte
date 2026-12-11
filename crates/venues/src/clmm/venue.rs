@@ -42,6 +42,9 @@ pub(super) const QTY_EPSILON: f64 = 1e-12;
 /// Static pool and executor parameters validated against the chain at startup.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClmmPoolParams {
+    /// The chain the pool and executor are on, which transactions are signed
+    /// for.
+    pub chain_id: u64,
     pub instrument: InstrumentId,
     pub target: ClmmTarget,
     pub executor: [u8; 20],

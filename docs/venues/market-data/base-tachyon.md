@@ -21,6 +21,26 @@ A strategy that wants Tachyon's early blocks reads the `proposed` channel
 (`onchain_blocks` in its `runtime.json`). The `default` channel stays on
 settled blocks only, so it runs well behind the chain tip on Base.
 
+## How each Tachyon stream is used
+
+| Tachyon primitive | What Monte does with it |
+| --- | --- |
+| `receivedBlocks` | Announces each block as proposed the moment the node has checked the sequencer's signature. Its raw transactions give every log its transaction hash (keccak256 of the raw bytes). |
+| `stateUpdates` `blockExecuted` | Carries the watched pools' logs as soon as the block finishes executing, before the state root. The proposed channel applies them to the book and publishes, with no RPC round trip. Monte also watches Base's `L1Block` predeploy, which every block writes, so a block without pool logs is known to be empty at once instead of timing out. |
+| `nextBlockCutoffUnixNanos` | Reported by the recorder every 30 s as the time left, when each block's update was published, before a transaction sent then would miss the next block. |
+| `eth_sendRawTransactionSync` / `eth_sendRawTransaction` | Order entry signs for chain 8453 and sends through the node, which forwards to Base's sequencer and returns the receipt once the node executes the block. |
+
+The proposed channel falls back to `eth_getBlockReceipts` for any block
+Tachyon cannot answer: blocks from before it subscribed, a `lagged` gap, a
+failed state root, or a node that is not Tachyon. Every proposed block is
+still checked against the settled path when it goes `safe`, so a wrong
+answer resyncs the channel rather than leaving a wrong book.
+
+At startup the channel builds from the `safe` head, which is hundreds of
+blocks behind the tip. It fills that gap from block headers and one
+`eth_getLogs` range per 100 blocks, so it reaches the tip in seconds instead
+of waiting for the `safe` head to pass the first block it received.
+
 ## Record a pool
 
 List pools by chain and address in the recorded instruments file:
@@ -47,13 +67,49 @@ whole tick map in batches of 100 slots, which `mainnet.base.org`'s 25
 requests per second limit refuses. The recorder notices that a node does not
 serve `receivedBlocks` and announces blocks from `newHeads` instead.
 
+## Trade on Base
+
+`examples/base-tachyon/` holds a small cross-venue strategy: an Aggressor
+that takes `UNIV3.8453.ETHUSDC_500` whenever its book is more than 15 bps
+through Coinbase's ETH-USD midpoint, reading the Uniswap pool from the
+proposed channel.
+
+1. Record both feeds into a local NATS server (`nats-server -a 127.0.0.1`):
+
+   ```bash
+   export MARKET_DATA_NATS_URL=nats://127.0.0.1:4222 MARKET_DATA_SEGMENT_SPOOL=none
+   BASE_RPC_URL=http://<PSC_ENDPOINT_IP>:8545 BASE_RPC_WEBSOCKET_URL=ws://<PSC_ENDPOINT_IP>:8546 \
+     MARKET_DATA_ROOT=/data/md MARKET_DATA_RECORDED_INSTRUMENTS=examples/base-tachyon/univ3-instruments.json \
+     univ3_recorder &
+   MARKET_DATA_ROOT=/data/md MARKET_DATA_RECORDED_INSTRUMENTS=examples/base-tachyon/coinbase-instruments.json \
+     coinbase_recorder &
+   ```
+
+2. Run the strategy in shadow mode, which sends nothing:
+
+   ```bash
+   monte_bot --config examples/base-tachyon/runtime.json \
+     --strategy examples/base-tachyon/strategy.json --prod-strategy-id 0 \
+     --shadow-live --nats-url nats://127.0.0.1:4222 --output-dir /data/out
+   ```
+
+3. To trade, deploy `contracts/MonteClmmExecutor.sol` on Base with your
+   address as owner and Base's v4 pool manager
+   (`0x498581ff718922c3f8e6a244956af099b2652b2b`), fund it with WETH and USDC,
+   set its address as `executor_address` in `runtime.json`, copy
+   `secrets.env.example` to `secrets.env`, and follow
+   [Running Live Strategies](../../operations/live-strategies.md) with
+   `--live --secrets-env secrets.env`. Order entry reads the chain from
+   `RPC_URL`, and accepts plain `http://` only for a private address such as
+   the Tachyon endpoint.
+
 ## Not done yet
 
-- Proposed-channel logs still come from `eth_getBlockReceipts`. Tachyon's
-  `stateUpdates` `blockExecuted` item carries the watched pools' logs before
-  the node computes the state root, which would save that round trip.
-- Order entry on Base (`crates/venues/src/univ3/oe.rs`, `univ4/oe.rs`) still
-  assumes Monad. Sending through Tachyon's `eth_sendRawTransaction`, and
-  timing sends against `nextBlockCutoffUnixNanos`, is the next step.
+- Book updates come once per block, from `blockExecuted`. Tachyon's
+  `transactionState` items arrive after each transaction, earlier still, but
+  carry storage diffs rather than logs; building the book from them is the
+  next step.
+- Order entry does not read `nextBlockCutoffUnixNanos` yet, so it cannot
+  skip a send that would miss the next block.
 - The Data Dashboard, deployment config, and `instrument-metadata.json` know
   nothing about Base.

@@ -1,0 +1,37 @@
+{
+  "actors": [
+    {
+      "id": "Aggressor:base_ethusdc",
+      "type": "Aggressor",
+      "valuation": "Midpoint:coinbase_ethusd",
+      "instrument": "UNIV3.8453.ETHUSDC_500",
+      "quantity": 0.01,
+      "iterations_max": 5,
+      "baseline_edge_bps": 15.0,
+      "prop_skew_entry": 0,
+      "prop_skew_exit": 5.0
+    }
+  ],
+  "signals": [
+    {
+      "id": "Midpoint:coinbase_ethusd",
+      "type": "Midpoint",
+      "instrument": "COINBASE.ETHUSD"
+    }
+  ],
+  "feeds": [
+    {
+      "instrument": "COINBASE.ETHUSD"
+    },
+    {
+      "instrument": "UNIV3.8453.ETHUSDC_500"
+    }
+  ],
+  "pnl_monitor_params": {
+    "drawdown_reduce": 25,
+    "drawdown_shutdown": 50,
+    "pnl_mark_resume_delay_seconds": 0
+  },
+  "max_short_position": 0.05,
+  "pnl_mark_signal": "Midpoint:coinbase_ethusd"
+}

@@ -88,7 +88,21 @@ fn rpc_url(lookup: &Lookup) -> Result<String, EvmError> {
             "{RPC_URL} is not set; add it to the --secrets-env file"
         ))
     })?;
+    if let Some(private) = private_http_rpc_url(&value) {
+        return Ok(private);
+    }
     validate_https_rpc_url(RPC_URL, &value)
+}
+
+/// `raw` if it is plain `http://` to a private IPv4 address, such as a
+/// Conduit Tachyon node reached over Private Service Connect: that traffic
+/// never leaves the private network, and such endpoints serve no TLS.
+fn private_http_rpc_url(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    let parsed = reqwest::Url::parse(trimmed).ok()?;
+    let ip: std::net::Ipv4Addr = parsed.host_str()?.parse().ok()?;
+    (parsed.scheme() == "http" && (ip.is_private() || ip.is_loopback()))
+        .then(|| trimmed.to_owned())
 }
 
 fn reconcile_rpc_url(lookup: &Lookup, primary_rpc_url: &str) -> Result<String, EvmError> {
@@ -631,6 +645,19 @@ mod tests {
         };
         let http_err = rpc_url(&http_lookup).unwrap_err().to_string();
         assert!(http_err.contains("https://"), "unexpected error: {http_err}");
+    }
+
+    #[test]
+    fn plain_http_is_accepted_only_to_a_private_address() {
+        let lookup = |url: &'static str| move |name: &str| Ok((name == "RPC_URL").then(|| url.to_owned()));
+        assert_eq!(
+            rpc_url(&lookup("http://10.150.0.7:8545")).unwrap(),
+            "http://10.150.0.7:8545"
+        );
+        assert!(rpc_url(&lookup("http://127.0.0.1:8545")).is_ok());
+        for refused in ["http://34.86.1.2:8545", "http://172.32.0.1:8545", "ws://10.0.0.1:8546"] {
+            assert!(rpc_url(&lookup(refused)).is_err(), "{refused} accepted");
+        }
     }
 
     #[test]

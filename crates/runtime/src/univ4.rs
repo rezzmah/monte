@@ -7,8 +7,7 @@ use monte_config::{Univ4VenueConfig, VenueConfig};
 use monte_venues::evm::hex::parse_address;
 use monte_venues::univ4::PoolKey;
 use monte_venues::univ4::oe::{
-    Univ4LiveSettings, Univ4RpcConfig, connect_univ4, default_pool_manager, fetch_params,
-    spawn_univ4_live_venue,
+    Univ4LiveSettings, Univ4RpcConfig, connect_univ4, fetch_params, spawn_univ4_live_venue,
 };
 use std::time::Duration;
 
@@ -51,10 +50,6 @@ pub fn build_univ4_live_venue(
         .executor_address
         .clone()
         .ok_or(RuntimeBuildError::MissingField("venue.executor_address"))?;
-    let pool_manager_address = venue
-        .pool_manager_address
-        .clone()
-        .unwrap_or_else(|| default_pool_manager().to_owned());
     let hooks_str = venue
         .hooks
         .as_deref()
@@ -83,7 +78,7 @@ pub fn build_univ4_live_venue(
 
     let params = fetch_params(
         &secrets.rpc_url,
-        &pool_manager_address,
+        venue.pool_manager_address.as_deref(),
         key,
         &executor_address,
         instrument,

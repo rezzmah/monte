@@ -619,7 +619,7 @@ pub struct Univ4VenueConfig {
     pub instrument: Option<InstrumentId>,
     #[serde(default)]
     pub tick_size: Option<f64>,
-    /// Defaults to Monad's Uniswap v4 `PoolManager`.
+    /// Defaults to Uniswap's v4 `PoolManager` on the chain `RPC_URL` serves.
     #[serde(default)]
     pub pool_manager_address: Option<String>,
     #[serde(default)]
