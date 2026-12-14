@@ -38,10 +38,14 @@ use monte_engine::MarketDataUpdate;
 use anyhow::Result;
 use std::collections::BTreeMap;
 
-/// Heights of proposals kept waiting to apply. Proposals arrive about 2.5 a
-/// second and are applied or dropped within one or two, so this only bounds
-/// a backlog while finalized blocks stop arriving.
-const PENDING_HEIGHTS: usize = 64;
+/// Heights of proposals kept waiting to apply. On Monad proposals arrive
+/// about 2.5 a second and are applied or dropped within one or two. On Base
+/// (5 blocks a second) the finalized path follows the `safe` head, 30 s or
+/// more behind, so the proposed channel's first block waits that long for its
+/// parent to finalize: this must outlast the safe head's lag, or that block
+/// is dropped before it can extend the book. 4,096 is over 13 minutes of
+/// Base blocks.
+const PENDING_HEIGHTS: usize = 4_096;
 
 /// One packet the finalized path published for a block, kept for the
 /// proposed channel to check its own against, or to forward if it never
@@ -237,6 +241,27 @@ impl<V: OnchainVenue, S: LiveSink> Speculator<V, S> {
             .iter()
             .find(|block| block.parent_hash.eq_ignore_ascii_case(hash))
             .cloned()
+    }
+
+    /// Heights the book should catch up on in bulk, from the next one it
+    /// needs to the newest proposal waiting: when that height has no
+    /// proposal although later ones have arrived (blocks made before the
+    /// tracker subscribed, or one given up on), or when the book is `lag` or
+    /// more blocks behind the newest proposal. The caller may then read their
+    /// headers and logs in ranges instead of one block at a time, so the
+    /// channel does not wait for the finalized path, which on Base is 30 s or
+    /// more behind.
+    pub(crate) fn catch_up(&self, lag: u64) -> Option<std::ops::RangeInclusive<u64>> {
+        let book = self.book.as_ref()?;
+        let next = book.chain.last().map_or(book.base.number, |tip| tip.number) + 1;
+        let newest = self
+            .pending
+            .range(next..)
+            .rev()
+            .find(|(_, competing)| !competing.is_empty())
+            .map(|(&number, _)| number)?;
+        let missing = self.pending.get(&next).is_none_or(Vec::is_empty);
+        (newest > next && (missing || newest - next >= lag)).then_some(next..=newest)
     }
 
     /// Its receipts never arrived in time: the finalized path supplies it.

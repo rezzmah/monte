@@ -453,6 +453,31 @@ async fn a_proposal_waits_for_its_parent() {
     assert_eq!(harness.speculator.next_fetch(), None);
 }
 
+/// A gap before waiting proposals, or a long run of them, is caught up in
+/// bulk; a short run with nothing missing is fetched block by block.
+#[tokio::test]
+async fn a_gap_or_a_long_backlog_is_caught_up_in_bulk() {
+    let mut harness = Harness::new("catch_up", chain(&[])).await;
+    assert_eq!(harness.speculator.catch_up(3), None, "nothing waits");
+    harness.propose(104, &canonical_hash(104), &canonical_hash(103));
+    assert_eq!(harness.speculator.catch_up(3), Some(101..=104), "101 is missing");
+    harness.propose(101, &canonical_hash(101), &canonical_hash(100));
+    harness.propose(102, &canonical_hash(102), &canonical_hash(101));
+    harness.propose(103, &canonical_hash(103), &canonical_hash(102));
+    assert_eq!(harness.speculator.catch_up(3), Some(101..=104), "3 behind");
+    assert_eq!(harness.speculator.catch_up(4), None, "under the lag");
+    harness.apply_next(0);
+    assert_eq!(harness.speculator.catch_up(3), None);
+
+    let block = harness.speculator.next_fetch().unwrap();
+    harness.speculator.give_up(&block);
+    assert_eq!(
+        harness.speculator.catch_up(3),
+        Some(102..=104),
+        "a proposal given up on leaves a gap"
+    );
+}
+
 /// A competing proposal at a height already applied is not applied over it;
 /// if it is the one that finalizes, the resync takes care of it.
 #[tokio::test]

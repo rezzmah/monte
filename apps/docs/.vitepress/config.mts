@@ -441,6 +441,7 @@ const config = withMermaid({
               { text: "IEX", link: "/venues/market-data/iex" },
               { text: "Databento Blended Markets", link: "/venues/market-data/databento" },
               { text: "Pyth Pro", link: "/venues/market-data/pyth" },
+              { text: "Conduit Tachyon (Base)", link: "/venues/market-data/conduit-tachyon" },
             ],
           },
           {
